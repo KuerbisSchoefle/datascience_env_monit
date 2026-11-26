@@ -4,3 +4,4 @@
 *.zip
 .envdata/
 data/
+.DS_Store

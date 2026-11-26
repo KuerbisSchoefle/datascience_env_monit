@@ -1,0 +1,300 @@
+---
+title: "Block 5: Relationship of GPP and EVI"
+author: "Johanna Schmidle"
+date: 26 November 2026
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+---
+
+#### Link to my GitHub fork:
+https://github.com/KuerbisSchoefle/datascience_env_monit
+
+## 1. Question and hypothesis
+
+### Research question
+1. Greenness and produkctivity: Does EVI follow GPP through the seasons? 
+1.1 Which tower fits best and when does the relationship break?
+1.2 Does does nitrogen availability explain differences in correlations at the different towers
+
+### Hypothesis
+1. EVI positively correlate with GPP through the seasons
+1.1 Relationship between GPP and EVI breaks in Winter
+1.2 higher nitrogen availability at a site leads to higher correlation of GPP and EVI
+
+Only three of my five towers are a good fit for testing this relationship, as two towers (Costa Rica and China) lack data/timeslines of GPP! The remaining three towers are a good fit, as their geographical location results in high seasonality.
+
+## 2. Data
+
+| Dataset | Variables used | Spatial resolution | Time resolution and period | Downloaded on | Script and changes | Citation |
+| --- | --- | --- | --- | --- | --- | --- |
+| MODIS MOD13Q1 (250 m, 16 days) | evi | 2 x 2 km | 16 days | 23 Nov 2026 | 08_modis_ndvi_evi | 
+Didan (2021) NASA LP DAAC | SoilGrids 2.0 (250 m) | nitrogen | 250 m | no time resolution | 20 Nov 2026 | 04_soilgrids | Poggio et al. (2021) SOIL 7, 217–240 |
+
+### Table that describes my sites and data:
+| site ID | country | annual mean GPP | annual mean EVI | yearly precipitation | annual mean temperature | mean nitrogen content |
+| --- | --- | --- | --- | --- | --- | --- |
+| Au-Lit | Australia | 6.06 g C m^-2^ d^-1^ | 0.315 | 1238 mm | 26.4 ˚C | 1.04 g/kg |
+| SE-Svb | Sweden | 4.92 g C m^-2^ d^-1^ | 0.300 | 520 mm | 7.85 ˚C | 2.48 g/ kg |
+| US-Bi2 | United States | 3.61 g C m^-2^ d^-1^ | 0.249 | 230 mm | 16.0 ˚C | 9.12 g/kg |
+
+## 3. Methods
+
+### Downloads and Data and Processing: 
+I used the following material to answer my research question:
+- daily data from three of my towers which included GPP data namely AU-Lit, SE-Svb and US-Bi2
+- EVI data for my tower sites from the file modis_vi_my_sites.csv which was created by the script 08_modis_ndvi_evi
+- nitrogen content data for my sites in the file soilgrids_my_sites.csv created with the script 04_soilgrids
+
+EVI data was calculated as follows:
+We take a window of 9 × 9 pixels (~2 × 2 km) around each tower and keep only pixels with pixel_reliability 0 (good) or 1 (marginal); 2 = snow/ice, 3 = cloudy. To caluclate EVI the follwing formula was used: 
+
+EVI  = 2.5 · (NIR − Red) / (NIR + 6·Red − 7.5·Blue + 1)
+
+I took EVI instead of NDVI as the Blue corrects for haze so it's less starurated over dense forest than  the NDVI.
+The data is aggregated to 16 day means.
+
+I merged subsets of the the Tower data and the MODIS data into one data frame and aggreated the GPP to 16 days means as well. Soil propoties were stores in a different tables as these were no time frames. For all this I used the following Code
+
+```{r}
+# 1. Flux data. Use the FLUXNET daily files (FLUXMET_DD) or aggregate your half-hourly data from Block 4. Read −9999 as missing.
+library(here)
+library(readr)
+library(dplyr)
+
+read_dd <- function(zip_file) {
+
+  keep <- c("TIMESTAMP", "TA_F", "SW_IN_F", "VPD_F", "P_F",
+            "NETRAD", "G_F_MDS", "H_F_MDS", "H_F_MDS_QC", "LE_F_MDS", "LE_F_MDS_QC",
+            "NEE_VUT_REF", "NEE_VUT_REF_QC", "GPP_NT_VUT_REF", "RECO_NT_VUT_REF")
+
+  file_name <- tools::file_path_sans_ext(basename(zip_file))
+  site_name <- strsplit(file_name, "_")[[1]][2]
+
+  dd_name <- grep("FLUXMET_DD", unzip(zip_file, list = TRUE)$Name, value = TRUE)
+  stopifnot(length(dd_name) == 1)
+
+  out_dir <- here("data", "raw", "unzipped")
+  unzip(zip_file, files = dd_name, exdir = out_dir)
+
+  read_csv(file.path(out_dir, dd_name),
+           na = "-9999",
+           col_select = any_of(keep),
+           col_types = cols(TIMESTAMP = "c", .default = "d")) |>
+    mutate(time = as.Date(TIMESTAMP, format = "%Y%m%d"),
+           site = site_name) |>
+    select(-TIMESTAMP)
+}
+
+zip_files <- here("data", "raw", c(
+  "AMF_US-Bi2_FLUXNET_2017-2025_v1.3_r1.zip",
+  "ICOS_SE-Svb_FLUXNET_2014-2026_v1.3_r1.zip",
+  "TERN_AU-Lit_FLUXNET_2015-2025_v1.3_r1.zip"
+))
+stopifnot(length(zip_files) > 0)   # bricht mit klarer Meldung ab, statt still ein leeres Objekt zu erzeugen
+
+dd_all <- lapply(zip_files, read_dd) |> bind_rows()
+
+min(dd_all$GPP_NT_VUT_REF, na.rm = T) # gibt noch -9999
+
+dd_all$GPP_NT_VUT_REF[which(dd_all$GPP_NT_VUT_REF == -9999)] <- NA
+min(dd_all$GPP_NT_VUT_REF, na.rm = T)
+
+### im Objekt dd_all befinden sich jetzt alle  GPP Turmdaten!
+
+# 2. Match the time step: Modis: 16 days!
+
+ndvi  <- read.csv(here("data", "external", "modis", "modis_vi_my_sites.csv"), header = TRUE)
+Soils <- read.csv(here("data", "external", "soilgrids", "soilgrids_my_sites.csv"), header = TRUE)
+
+# filtering for the the three sites and properties that I need
+ndvi <- ndvi[ndvi$site_id %in% c("AU-Lit", "SE-Svb", "US-Bi2"), ]
+
+Soils <- Soils[Soils$site_id %in% c("AU-Lit", "SE-Svb", "US-Bi2"), ]
+Nitrogen <- Soils[Soils$property == "nitrogen", ]
+
+# join GPP and NDVI
+dd_all <- dd_all |> rename(site_id = site)
+ndvi <- ndvi |> mutate(date = as.Date(date))
+
+dd_16 <- dd_all |>
+  left_join(select(ndvi, site_id, date, ndvi, evi),
+            join_by(site_id, closest(time >= date))) |>
+  filter(time - date < 16) |>               # nur Tage innerhalb des Fensters
+  group_by(site_id, date) |>
+  summarise(across(c(TA_F, SW_IN_F, VPD_F, NETRAD, LE_F_MDS,
+                     NEE_VUT_REF, GPP_NT_VUT_REF, RECO_NT_VUT_REF),
+                   ~ mean(.x, na.rm = TRUE)),
+            P_F    = sum(P_F, na.rm = TRUE),   # Niederschlag: Summe statt Mittel
+            ndvi   = first(ndvi),
+            evi    = first(evi),
+            n_days = n(),
+            .groups = "drop")
+
+```
+
+### State n :
+
+- 3 Towers 
+- total range: 2023-2026
+- differnt per tower (see Fig 1) 
+- 16 days means
+- evi pixel grid ca 2 x 2 km
+
+### Analysis:
+To test my hypothesis I created graphics that show seasonal changes of both GPP and EVI for each Tower in a timeline of the years 2023 to 2026.
+I then calculated the correlation between GPP and EVI.
+Finally, I compared correlation values with mean nitrogen content at the tower sites to check for a trend. 
+
+For the correlation analysis the following code was used:
+
+```{r}
+library(dplyr)
+
+site_ids <- c("AU-Lit", "SE-Svb", "US-Bi2")
+
+cor_site <- dd_16 |>
+  filter(site_id %in% site_ids) |>
+  group_by(site_id) |>
+  group_modify(~ {
+    ct <- cor.test(.x$GPP_NT_VUT_REF, .x$evi)   # NA-Paare werden automatisch entfernt
+    tibble(n  = unname(ct$parameter) + 2,
+           r  = unname(ct$estimate),
+           p  = ct$p.value,
+           lo = ct$conf.int[1],
+           hi = ct$conf.int[2])
+  }) |>
+  ungroup()
+
+
+N_site <- Nitrogen |>
+  group_by(site_id) |>
+  summarise(N_top = mean(mean, na.rm = TRUE))
+
+res <- left_join(cor_site, N_site, by = "site_id")
+```
+
+## 4. Results
+
+```{r}
+#| label: fig-timeseries
+#| fig-cap: "GPP (green, left axis) and EVI (red, right axis) as 16-day values at the three towers AU-Lit, SE-Svb and US-Bi2. GPP (g C m⁻² d⁻¹) is the mean of the daily values within each MODIS composite window; EVI is from MODIS. Background shading marks meteorological summer (yellow) and winter (blue); seasons at AU-Lit (Southern Hemisphere) are shifted by six months. All panels share the same time axis; gaps indicate missing data."
+#| fig-height: 8
+#| echo: false
+#| message: false
+#| warning: false
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(lubridate)
+
+site_ids <- c("AU-Lit", "SE-Svb", "US-Bi2")
+
+plot_df <- dd_16 |>
+  filter(site_id %in% site_ids) |>
+  mutate(date = as.Date(date),
+         site_id = factor(site_id, levels = site_ids))
+
+x_range <- range(plot_df$date, na.rm = TRUE)
+yrs <- (year(x_range[1]) - 1):year(x_range[2])
+
+base <- expand_grid(site_id = factor(site_ids, levels = site_ids), yr = yrs)
+
+seasons <- bind_rows(
+  mutate(base, start = make_date(yr, 12, 1), end = make_date(yr + 1, 3, 1), period = "DJF"),
+  mutate(base, start = make_date(yr, 6, 1),  end = make_date(yr, 9, 1),     period = "JJA")
+) |>
+  mutate(south  = site_id == "AU-Lit",
+         season = case_when(period == "JJA" & !south ~ "Summer",
+                            period == "DJF" &  south ~ "Summer",
+                            TRUE                     ~ "Winter"))
+
+k <- max(plot_df$GPP_NT_VUT_REF, na.rm = TRUE) / max(plot_df$evi, na.rm = TRUE)
+
+ggplot() +
+  geom_rect(data = seasons,
+            aes(xmin = start, xmax = end, ymin = -Inf, ymax = Inf, fill = season),
+            alpha = 0.25) +
+  geom_line(data = plot_df,
+            aes(date, GPP_NT_VUT_REF, colour = "GPP"), linewidth = 0.4) +
+  geom_line(data = filter(plot_df, !is.na(evi)),
+            aes(date, evi * k, colour = "EVI"), linewidth = 0.6) +
+  facet_wrap(~ site_id, ncol = 1) +
+  scale_y_continuous(name = expression(GPP~(g~C~m^-2~d^-1)),
+                     sec.axis = sec_axis(~ . / k, name = "EVI")) +
+  scale_colour_manual(NULL, values = c(GPP = "olivedrab", EVI = "firebrick")) +
+  scale_fill_manual(NULL, values = c(Summer = "gold", Winter = "skyblue")) +
+  coord_cartesian(xlim = x_range, expand = FALSE) +
+  labs(x = "Date") +
+  theme_bw() +
+  theme(legend.position = "bottom",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold", hjust = 0))
+```
+
+The Timelines show that generally, GPP and EVI so Greenness and Productivity seem to follw a similar seasonality with higher values in summer and lower values in winter. Surprise. Not. The trends are more similar in summer when the values peak, while in winter they GPP and EVI differ more. However, the the patterns differ for the three sites. The amplitude of both variables are strongest at US-Bi2 and at SE-Svb the differnce between greenness and productivity in winter is most pronounced.
+
+
+### Numbers that answer the research question:
+
+The correlation or relationshio of GPP and EVI is strongest at US-Bi2 while at the other two sites the correlation is weaker:
+
+```{r}
+print(cor_site)
+```
+
+A comparison of the the site correlation with soil nitrogen content is visulaized in the follwing graph:
+
+```{r}
+#| label: fig-cor-n
+#| fig-cap: "Pearson correlation (r) between GPP and EVI at each tower against mean soil nitrogen (SoilGrids, averaged over depth layers). Error bars show the 95 % confidence interval of r. With only three towers, no significance test of the relationship is possible, so the figure is purely descriptive. The confidence intervals ignore autocorrelation in the time series and are therefore too narrow."
+#| echo: false
+#| message: false
+#| warning: false
+
+library(ggplot2)
+
+ggplot(res, aes(N_top, r, label = site_id)) +
+  geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, colour = "grey60") +
+  geom_point(size = 3) +
+  geom_text(nudge_y = 0.05, hjust = 0.5) +
+  labs(x = "Mittlerer Stickstoff 0-30 cm", y = "Korrelation GPP-EVI (r)") +
+  theme_bw()
+```
+
+The comaparion showns no clear pattern of a relationship of the GPP and EVI correlation with soil nitrogen content. However, the graph may suggest that higher N content might promote higher correlation of GPP and EVI. Yet, there is no robust evidence for this.
+
+## 5. Discussion
+My analysis showed that Greenness and Productivity only correlate at one of my towers which is US-Bi2. Even though there is a trend visible taht EVI follows GPP, the data showed pronounced differences particualrly during winter. This pattern is strongest at the site SE-SVb which makes sense as this is a evergreen forest meaning that in winter the forest is still green but not productive. US-Bi2 is a cropland, therefore, a strong correlation makes sense as crop is havested so productivity and greenness grows over the summer, then te field gets harvested an there is no plants, so no green and no photosynthesis. The savannah at AU-Lit shows the least variability in both greenness and productivity.
+Moreover, this analysis was not able to confirm a relationship between the correlation of GPP and EVi with soil nitrogen content. On one hand, there is by far to few data for robust statistics. But it is also very likely, that the correlation of GPP and EVi is just much more dependent on other variables like temperature, soil moisture or vegetation form.
+
+The pixel sizes of the EVI (2km) and nitrogen (250m) are distinctly bigger than the actual footprint of the towers. Moreover, the footprint of the tower is dynmic whith wind directino while pixels are static. This means that what the tower measures ans what the model produces can vary a lot more because of this difference, which increases even more with higher heterogenity of the landscape like a forest. I. might not even compare the same data then.
+
+Another big limitation is the number of towers, especially for the nitrogen  content relationship, and the number of years. Additionally, it would make more sense to include data of temperature, radiation or precipitation as predictors for further analysis. Then I'd do a predictore analysis e.g. with a regression model.
+
+## 6. Data and citation
+
+FLUXNET data products (ONEFlux v1.3, 2026 release), downloaded with the FLUXNET Shuttle from AmeriFlux, the ICOS Carbon Portal and TERN. Licence: CC-BY-4.0. 
+
+Pastorello et al. (2020), Scientific Data 7, 225, https://doi.org/10.1038/s41597-020-0534-3
+
+FLUXNET data products were produced and harmonized by eddy covariance regional networks and data processing centers, including AmeriFlux, ChinaFlux, European Fluxes Database, ICOS, JapanFlux, KoFlux, OzFlux, SAEON, and TERN. These products also include a modified version of ERA5 hourly data provided by the Copernicus Climate Change Service.
+
+### Model data
+MODIS MOD13Q1
+Didan, K. (2021) MOD13Q1 MODIS/Terra Vegetation Indices 16-Day L3 Global 250m SIN Grid V061. NASA LP DAAC. https://doi.org/10.5067/MODIS/MOD13Q1.061
+
+Didan (2021) NASA LP DAAC
+Poggio, L. et al. (2021) SoilGrids 2.0. SOIL 7, 217–240. https://doi.org/10.5194/soil-7-217-2021
+
+### FLUX Data
+Beringer, J., Hutley, L., Northwood, M. (2026): Litchfield FLUXNET Release 2026_r1. Version 2026_r1. Terrestrial Ecosystem Research Network (TERN). (Dataset).
+
+Camilo Rey-Sanchez, Carlos Tianxin Wang, Daphne Szutu, Kyle Hemes, Joseph Verfaillie, Dennis Baldocchi (2026), AmeriFlux FLUXNET-1F US-Bi2 Bouldin Island corn, Ver. v1.3_r1, AmeriFlux AMP, (Dataset). https://doi.org/10.17190/AMF/1871135
+
+Peichl, M., Nilsson, M., Larmanou, E., Smith, P., Marklund, P., De Simon, G., Lofvenius, P., Dignam, R., Holst, J., Molder, M., Andersson, T., Boschetti, F., Kozii, N., Linderson, M., Lindgren, K., Ottosson-Löfvenius, M. (2026). Fluxnet Archive Product from Svartberget, 2014-01-01–2026-09-06, FLUXNET, https://hdl.handle.net/11676/aOE0EYzWDWCQYR2pK8kcNORZ
