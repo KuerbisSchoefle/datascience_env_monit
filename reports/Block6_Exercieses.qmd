@@ -1,0 +1,249 @@
+---
+title: "Block 6 - Exercises"
+author: "Johanna"
+format: html
+editor: visual
+---
+
+## Time Series Analysis
+
+### 1. Download your time series either from the CDC. Visualize the series.
+
+```{r}
+### time series analysis
+library(zoo)
+### trend tests
+library (trend)
+### change point tests
+library(changepoint)
+```
+
+```{r}
+## read DWD hourly temperature data of Helgoland
+fileVector <- "/Users/johannaschmidle/Documents/Dokumente - Johanna’s MacBook Air/Uni/Master/3. Semester/Environmental Monitoring and Data Analysis/stundenwerte_TU_02115_19520501_20251231_hist/produkt_tu_stunde_19520501_20251231_02115.txt"
+data_T <-read.table(fileVector,sep=';', header=TRUE, row.names = NULL)
+
+### look at data structure
+head(data_T)
+
+```
+
+```{r}
+data_T$Date <- as.POSIXct(as.character(data_T$MESS_DATUM),format="%Y%m%d%H",tz = "CET")
+
+# replace missing values
+wo_na <- which(data_T$TT_TU == -999)
+if (length(wo_na) > 1) {data_T$TT_TU[wo_na] <- NA}
+```
+
+```{r}
+par(mfrow=c(1,1))
+plot(data_T$Date,data_T$TT_TU,type='l',xlab='Time (day)', 
+     ylab='Temperature (°C)',main='Oh yeah!', col= "indianred1")
+```
+
+```{r}
+par(mfrow=c(1,2))
+plot(data_T$Date[1:365*24],data_T$TT_TU[1:365*24],type='l',xlab='Time (day)', 
+     ylab='Temperature (°C)',main='One year', col= "indianred1")
+### zoom in and just look at one month
+plot(data_T$Date[(200*24):(230*24)],data_T$TT_TU[(200*24):(230*24)],type='l',
+     xlab='Time (day)', ylab='Temperature (°C)',main='One month', col="red")
+```
+
+### 2. Smooth your series using a suitable smoothing method.
+
+generate daily max/ min/ average values:
+
+```{r}
+max.na <- function(x,...){if (all(is.na(x))){NA} else {max(x, na.rm = TRUE)}}
+min.na <- function(x,...){if (all(is.na(x))){NA} else {min(x, na.rm = TRUE)}}
+mean.na <- function(x,...){if (all(is.na(x))){NA} else {mean(x, na.rm = TRUE)}}
+
+date <- strptime(as.character(data_T$MESS_DATUM), format = "%Y%m%d%H")
+daydate <- format(date, "%Y-%m-%d")
+max_day <- aggregate(data_T$TT_TU, list(date = daydate), max.na)
+min_day <- aggregate(data_T$TT_TU, list(date = daydate), min.na)
+mean_day <- aggregate(data_T$TT_TU, list(date = daydate), mean.na)
+
+day <- merge(max_day, min_day, by ="date")
+day <- merge(day, mean_day, by ="date")
+names(day) <- c("date", "max", "min", "avg")
+day$date <- as.Date(day$date)
+```
+
+### Smoothing time series from 2000 to 2010 using monthly averages
+
+```{r}
+# The smoooos
+plot(day$date, day$avg, type="l", xlim=as.Date(c("2005-01-01", "2025-12-31")), ylab="Daily average Temperature", col="grey", xlab="Days")
+
+
+lines(day$date, filter(day$avg, sides=2, rep(1,31)/31),col="orchid1",lwd=2) # movinge Average (monthly)
+grid()
+
+```
+
+### 3. Describe the temporal dependence structure of your time series.
+
+```{r}
+# Autocorrelation
+# replace missing values
+wo_na <- which(is.na(day$min))
+if (length(wo_na) > 0) {day$min[wo_na] <- 0}
+wo_na <- which(is.na(day$max))
+if (length(wo_na) > 0) {day$max[wo_na] <- 0}
+wo_na <- which(is.na(day$avg))
+if (length(wo_na) > 0) {day$avg[wo_na] <- 0}
+
+day$days <- seq(1,length(day$min))
+
+acf(day$avg, 365, main="Daily average Air Temperature")
+```
+
+The autocorrelation functions shows very well that the single data points are decreasingly and increasingly positively auto correlated, the other half of the year data is negatively auto correlated. However, this doesn't show the cleaned autocorelation with our initial value with a single other value within a year. For this we need a partial auto correlation function:
+
+```{r}
+### temperature
+### compute autocorrelation fuction
+pacf_T <- pacf(day$avg,plot=FALSE, lag.max=365)
+### plot acf
+par(mfrow=c(1,1))
+plot(pacf_T,main='Daily average Temperature', ylim=c(-.1,.2))
+
+```
+
+Here we see that autocorrelation for a single data point is very strong for the first few lags and then decreases to a level that may be overlookesd. Typical for a time series with a seasonal trend.
+
+### 4. Perform a trend and change point test on your series. Is your series stationary?
+
+### Trend test
+
+```{r}
+# generate annual agerage means
+anudate <- format(date, "%Y")
+min_year <- aggregate(data_T$TT_TU, list(date = anudate), min.na)
+max_year <- aggregate(data_T$TT_TU, list(date = anudate), max.na)
+avg_year <- aggregate(data_T$TT_TU, list(date = anudate), mean.na)
+
+year <- merge(max_year, min_year, by = "date")
+year <- merge(year, avg_year, by = "date")
+names(year) <- c( "date", "max", "min", "avg")
+year$date <- as.numeric(year$date)
+```
+
+```{r}
+summary(lm_avg <- lm(year$avg ~ year$date))
+```
+
+```{r}
+year$avg_lm <- fitted(lm_avg)
+
+# Plot and prediction intervals for average
+
+new <- data.frame(x = seq(1950, 2030, length.out=length(year$date)))
+
+pred_avg_c <- predict(lm_avg, new, interval = "confidence")
+pred_avg_p <- predict(lm_avg, new, interval = "prediction")
+
+matplot(new$x, cbind(pred_avg_c, pred_avg_p[,-1]),
+        lty = c(1,2,2,3,3), col = "orchid1", type = "l", ylab="Temperature", xlab="Years", main="Annual Average Temperature")
+points(year$date, year$avg)
+lines(year$date, year$avg, col="paleturquoise")
+mtext(paste(" Trend Slope = ",format(summary(lm_avg)$coefficients[2]*100, digits=3)," K/100years" ), side=3, adj=0, line=-1)
+mtext(paste(" p-Value = ",format(summary(lm_avg)$coefficients[8], digits=3) ), side=3, adj=0, line=-2)
+```
+
+this clearly shows that the average annual temperature follows a significant upward trend with almost 3 ˚C increase over a century,
+
+### Change point test
+
+```{r}
+### visualize most likely change point identified
+par(mfrow=c(1,1))
+plot(year$date,year$avg,xlab='Time (year)',
+     ylab='Mean Annual Temperature (°C)', type ="o", col = "orchid1")
+
+
+### alternative test: At Most One Changepoint (AMOC) 
+cp_AMOC <- cpt.mean(year$avg)
+abline(v=year$date[cp_AMOC@cpts[1]],col='orange', lwd =2)
+mtext(paste("most likely change point by AMOC test: ", format(year$date[cp_AMOC@cpts[1]])), side=3, adj=0, line=-1)
+```
+
+AMOC says most likely change point is the year 1987.
+
+This time series is not stationary as we have an increase in annual temperature. Most likely trend.
+
+### 5. Determine the type of ARMA model suitable for modeling your time series.
+
+```{r}
+### remove the seasonal cycle: make time series stationary
+### remove monthly mean
+monthly_mean <- aggregate(data_T$TT_TU,by=list(format(data_T$Date,'%m')),FUN=mean,na.rm=TRUE)
+### compose daily vector of monthly mean
+norm_vect <- rep(monthly_mean$x,times=c(31,28,31,30,31,30,31,31,30,31,30,31))
+### repeat by number of years
+norm_T <- rep(norm_vect,2019-1974)
+### substract from original series
+data_norm <- day$avg[7916:24710]-norm_T
+```
+
+```{r}
+which(day$date == "1974-01-01")
+```
+
+```{r}
+which(day$date == "2019-12-31")
+```
+
+```{r}
+plot(data_norm[1:1000],type='l',ylab='T norm', col= "orchid1")
+```
+
+```{r}
+### look at PACF and ACF
+par(mfrow=c(1,2))
+pacf(na.omit(data_norm),main='Tempereature')
+acf(na.omit(data_norm),main='Temperature')
+```
+
+```{r}
+# let's just do try and error
+arma1 <- arima(data_norm,order=c(1,0,3))
+arma2 <- arima(data_norm,order=c(1,0,0))
+arma3 <- arima(data_norm,order=c(1,0,2))
+arma4 <- arima(data_norm,order=c(2,0,0))
+arma5 <- arima(data_norm,order=c(2,0,1))
+arma6 <- arima(data_norm,order=c(2,0,2))
+arma7 <- arima(data_norm,order=c(2,0,3))
+arma8 <- arima(data_norm,order=c(3,0,0))
+arma9 <- arima(data_norm,order=c(3,0,1))
+arma10 <- arima(data_norm,order=c(0,0,3))
+arma11 <- arima(data_norm,order=c(0,0,2))
+arma12 <- arima(data_norm,order=c(0,0,1))
+```
+
+```{r}
+AIC(arma1,arma2,arma3,arma4, arma5, arma6, arma7, arma8, arma9, arma10, arma11, arma12)
+# and compare AIC and BIC
+```
+
+```{r}
+BIC(arma1,arma2,arma3,arma4, arma5, arma6, arma7, arma8, arma9, arma10, arma11, arma12)
+```
+
+arma7 has the lowest AIC and BIC, so the combination AR(2) and MAR(3) seems to be good.
+
+```{r}
+### prediction for x_t+1
+pred <- predict(arma7,n.ahead=20)$pred
+### plot prediction
+par(mfrow=c(1,1))
+plot(c(day$avg[(length(day$avg)-365):length(day$avg)],NA),
+     type='l',ylab=c('Temperature (˚C)'), xlim = c(0,410))
+### add prediction, remember, we need to read seasonality
+lines(c(367:386),pred+norm_T[c(367:386)],col='orchid1', lwd=2)
+```
+
+For twenty more timesteps, the prediction looks unrealistic

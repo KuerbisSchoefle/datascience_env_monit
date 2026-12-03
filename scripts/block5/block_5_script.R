@@ -164,8 +164,7 @@ ggplot() +
         strip.background = element_blank(),
         strip.text = element_text(face = "bold", hjust = 0))
 
-# 2. number that summarizes the answer
-
+# 2. numbers that summarizes the answer
 # 2.1 Correlation of GPP and EVI per hour
 
 library(dplyr)
@@ -210,3 +209,16 @@ ggplot(res, aes(N_top, r, label = site_id)) +
 
 # 3. State n: how many towers, years, days or data points the number rests on.
 # 3 Towers, total range: 2023-2026, differnt per tower, 16 days means, evi pixel grid ca 2 x 2 km
+
+# 4. TABLE THAT describes my data set
+library(dplyr)
+
+site_means <- dd_16 |>
+  group_by(site_id) |>
+  summarise(GPP_mean = mean(GPP_NT_VUT_REF, na.rm = TRUE),
+    EVI_mean = mean(evi, na.rm= TRUE),
+    P_sum = sum(P_F, na.rm= TRUE), 
+    Temp_mean = mean(TA_F, na.rm = TRUE)
+  )
+
+site_means
