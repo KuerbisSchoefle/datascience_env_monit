@@ -1,0 +1,250 @@
+---
+title: "Exercises Block 7 - Extreme value analysis"
+author: "Johanna Schmidle"
+date: "10.12.26"
+format:
+  html:
+    toc: true
+    embed-resources: true
+execute:
+  warning: false
+---
+
+## 1. Time series data precipitation
+
+```{r}
+## read DWD hourly temperature data of Helgoland
+fileVector <- "/Users/johannaschmidle/Documents/Dokumente - Johanna’s MacBook Air/Uni/Master/3. Semester/Environmental Monitoring and Data Analysis/tageswerte_RR_02115_19520501_20251231_hist/produkt_nieder_tag_19520501_20251231_02115.txt"
+
+Helgoland_P <-read.table(fileVector,sep=';', header=TRUE, row.names = NULL)
+
+head(Helgoland_P
+)
+```
+
+
+
+```{r}
+Helgoland_P$Date <- as.POSIXct(as.character(Helgoland_P$MESS_DATUM), format = "%Y%m%d", tz= "CET")
+
+Helgoland_P$RS[which(Helgoland_P$RS == -999)] <- NA
+```
+
+ ### Visualize the timeseries
+
+ ```{r}
+ par(mfrow=c(1,1))
+### Whole time series
+plot(Helgoland_P$Date,Helgoland_P$RS,type='l',xlab='Year)',
+     ylab='Precipitation (mm)',main='Whole record Helgoland', col= "cornflowerblue")
+
+ ```
+
+```{r}
+library(ismev)
+library(evd)
+library(goftest)
+#library(ADGofTest)
+#library(extRemes)
+
+#require(moments)
+require(lmomco)
+require(MASS)
+require(fitdistrplus)
+require(ismev)
+
+#library(POT)
+library(lubridate)
+```
+
+## 2. Extract extremes of your phenomena using either the AM or POT approach
+
+I'm going to use the peak over threshold POT assignment.
+
+```{r}
+### create a year column
+Helgoland_P$YYYY <- format(Helgoland_P$Date,'%Y')
+### only select a shorter time series as this is usually the case when applying POT:
+wo_sel <- which(Helgoland_P$YYYY > 1980)
+data1 <- data.frame(time=Helgoland_P$Date[wo_sel], obs = Helgoland_P$RS[wo_sel])
+
+
+### plot time series
+plot(data1$time,data1$obs,type='l',ylab='Rainfall (mm)',xlab=c('Time'), col= "paleturquoise")
+### compute threshold: 99% quantile as a strating point
+threshold <- quantile(data1$obs,probs=0.99,na.rm=TRUE)
+abline(h=threshold,col="orchid1",lty=1)
+
+### determine values over threshold
+pot <- data1[which(data1$obs>threshold),]
+### plot pot events
+# points(pot$Date,pot$Wert,col="green")
+        
+### choose only one event per month
+pot$timestamp <- format(pot$time,format="%Y %m")
+          
+### choose unique timestamps
+events <- unique(pot$timestamp)
+### assign event ids
+pot$event_id <- NA
+event_df <- NA
+for(i in 1:length(events)){
+  pot$event_id[which(pot$timestamp%in%events[i])] <- i
+  ### determine max of individual events
+  max_d <- max(pot$obs[pot$event_id==i])
+  ### set up data frame with time of occurrence and maximum dischcharge
+  event <- pot[pot$event_id==i,][which.max(pot$obs[pot$event_id==i]),]
+  ### append to dataframe
+  event_df <- rbind(event_df,event)
+}
+### omit first row
+event_df <- event_df[-1,]
+event_df_orig <- event_df
+          
+### remove non-independent events: prescribe a minimum time lag between independent events
+time_lag <- 10
+### run through all events
+for(i in 1:length(row.names(event_df))){
+  ### determine date of occurrence of event i
+  date_occ <- event_df[i,]$time
+  ### compute time difference to other events and determine thos events closer than time lag
+  pos_close <- which(abs(event_df$time-date_occ)/(60*60*24)<time_lag)
+  ### if an event is not separated by the prescribed time lag, remove the smaller of the two
+  if(length(pos_close)>1){
+    for(p in 2:length(pos_close)){
+      if(event_df[i,]$obs>event_df[pos_close[p],]$obs){
+      ### remove event post_close[p]
+      event_df[pos_close[p],]<-NA}
+      else{
+      ### remove tested event
+      event_df[i,]<-NA
+      }
+    }
+  }else{
+    event_df <-event_df ### if event is independent already
+  }
+}
+          
+### remove dependent events
+event_df <- event_df[apply(event_df, 1, function(y) !all(is.na(y))),]
+### reassign event ids
+event_df$event_id <- seq(1:length(event_df$event_id))
+### add to plot
+points(event_df$time,event_df$obs,col="orchid")
+```
+
+## 3. Identify and fit a suitable extreme value distribution to your data and evaluate its fit
+
+Fit Lognormal, Weibull and Gamma distribution to tHe Helgoland station precipiationd data
+
+```{r}
+# first: defining the etremes and return periods
+extrem <- sort(event_df$obs)
+n <- length(extrem)
+Femp <- 1:n/(n+1)   # probability
+
+Temp <- sort(1/Femp)    #return period
+
+```
+
+```{r}
+library(fitdistrplus)
+library(ismev)
+library(lmomco)
+library(stats)
+F <- 1:1000/(1000+1)    #vector with probabilites to estimate
+T <- sort(1/F)          #vector with corresponding return periods (x-axis for typical plot)
+
+# Fitting a  Log-Normal dirstribution to  data
+
+library(MASS)
+par_log <- fitdist(extrem,"lnorm")
+par_log$estimate
+```
+
+```{r}
+library(fitdistrplus)
+library(ismev)
+library(lmomco)
+
+plot(Temp, extrem, xlim=c(1,1000), ylim=c(min(extrem)*.9,max(extrem)*1.5), log="x", xlab="Return Period", ylab="Daily Rainfall (mm)")
+
+lines(T,qlnorm(F,par_log$estimate[1],par_log$estimate[2],log=FALSE),col="olivedrab2", lwd=2)  # lognormal ML
+#lines(T,qlnorm(F,par_log$estimate[1]+par_log$sd[1],par_log$estimate[2]+par_log$sd[2],log=FALSE),col="green", lwd=2, lty=2)  # lognormal ML convidence
+#lines(T,qlnorm(F,par_log$estimate[1]-par_log$sd[1],par_log$estimate[2]-par_log$sd[2],log=FALSE),col="green", lwd=2, lty=2)  # lognormal ML convidence
+
+# Example Weibull
+fitW <- fitdist(extrem, "weibull")
+lines(T,qweibull(F,fitW$estimate[1],fitW$estimate[2]),col="orchid1", lwd=2)
+
+# compare with other distributions
+#fitln <- fitdistr(extrem, "lnorm")
+fitg <- fitdist(extrem, "gamma")
+lines(T,qgamma(F,fitg$estimate[1],fitg$estimate[2]),col="paleturquoise3", lwd=2)
+
+fitGEV <- pargev(lmom.ub(extrem))
+lines(T,quagev(F,fitGEV),col="orange", lwd=2)   # GEV using L-Moments
+
+
+
+legend('topleft',legend=c('Lognormal','Weibull', 'Gamma', 'GEV'),
+       col=c('olivedrab2','orchid1',"paleturquoise3", "orange"),lty=1, bty = "n", cex= 0.8)
+```
+
+Well, they all don't seem to fit super well, but also not terrible. GEV might be a better fit for higher values.
+
+Testing for goodness of fit:
+
+```{r}
+#The package also provides some goodness-of-it statistics as text output:
+gofstat(list(par_log, fitW, fitg), fitnames = c("lognormal","weibull", "gamma"))
+```
+
+
+```{r}
+par_gev <- pargev(lmoms(extrem))   # bzw. dein Objekt von oben
+
+ks.test(extrem, cdfgev, para = par_gev)
+```
+
+
+```{r}
+ks.test(extrem, cdfgev, para = fitGEV)
+```
+
+```{r}
+logL <- sum(log(pdfgev(extrem, fitGEV)))
+k    <- 3                      # Parameter: Lage, Skala, Form
+n    <- length(extrem)
+
+AIC <- -2 * logL + 2 * k
+BIC <- -2 * logL + k * log(n)
+
+print(AIC)
+print(BIC)
+```
+
+By comparing Kolmogorov smirnov tests as well as AIC and BIC, the GEV distribution fits the dataset best.
+
+## 4. Use the distribution to (a) determine the return period of the most extreme event in your sample and (b) to estimate the value of an extreme with a return period of 50 years.
+
+### a. return period of most extrem event
+T = 1 / (1-p)
+
+```{r}
+library(lmomco)
+T_max <- 1 / (1 - cdfgev(max(extrem), fitGEV))
+print(max(extrem))
+print(T_max)
+```
+
+The return period of the highest extem with 99 mm/day is ca. 271 years.
+
+### b. estimat value for T = 50 years
+
+```{r}
+x_50 <- quagev(1 - 1/50, fitGEV)
+print(x_50)
+```
+
+The estimated value of a year event is about 62 mm/day. 
